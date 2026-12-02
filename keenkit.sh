@@ -251,8 +251,29 @@ get_fw_version() {
   json_get_value "${1:-$(rci_request "show/version")}" '.title'
 }
 
+get_fw_release() {
+  json_get_value "${1:-$(rci_request "show/version")}" '.release'
+}
+
+get_fw_channel() {
+  json_get_value "${1:-$(rci_request "show/version")}" '.sandbox'
+}
+
 get_hw_id() {
   json_get_value "${1:-$(rci_request "show/version")}" '.hw_id'
+}
+
+get_hw_type() {
+  json_get_value "${1:-$(rci_request "show/version")}" '.hw_type'
+}
+
+get_timestamp() {
+  ensure_jq || return 1
+  jq -nr '
+    (now * 1000 | floor) as $ms
+    | ($ms / 1000 | floor | strftime("%Y-%m-%dT%H-%M-%S")) + "." +
+      ("00" + ($ms % 1000 | tostring))[-3:] + "Z"
+  '
 }
 
 format_uptime_seconds() {
@@ -926,9 +947,17 @@ backup_config() {
       if [ -n "$selected_drive" ]; then
         local device_uuid=$(echo "$selected_drive" | awk -F'/' '{print $NF}')
         local folder_path="$device_uuid:/backup$DATE"
-        local backup_file="$folder_path/$(get_hw_id)_$(get_fw_version)_startup-config.txt"
+        local version_info=$(rci_request "show/version")
+        local hw_id=$(get_hw_id "$version_info")
+        local channel=$(get_fw_channel "$version_info")
+        local release=$(get_fw_release "$version_info")
+        local hw_type=$(get_hw_type "$version_info")
+        [ -n "$hw_id" ] && [ -n "$channel" ] && [ -n "$release" ] && [ -n "$hw_type" ] || return 1
+        local timestamp
+        timestamp=$(get_timestamp) || return 1
+        local backup_file="$folder_path/${hw_id}_${channel}_${release}_${hw_type}_startup-config_$timestamp.txt"
         mkdir "$selected_drive/backup$DATE" || return 1
-        rci_parse "copy startup-config $backup_file" >/dev/null 2>&1
+        rci_parse "copy startup-config \"$backup_file\"" >/dev/null
 
         if [ $? -eq 0 ]; then
           print_message "Startup-config сохранен в $backup_file" "$GREEN"
